@@ -88,7 +88,6 @@
     var extSub = '';
     var audioId;
     var quality;
-    var originalRequested = false;
     var offset = 0;
     var waitSeek = 0;
     var lastSave = 0;
@@ -241,7 +240,6 @@
       name.textContent = item.title;
       information = null;
       audioId = undefined;
-      originalRequested = originalFiles.indexOf(item.key) >= 0;
       extSub = '';
       nativeSub = -1;
       captions = [];
@@ -249,9 +247,8 @@
       if (infoRequest) infoRequest.abort();
       if (subsRequest) subsRequest.abort();
       nextButton.hidden = chooseNext() < 0;
-      quality = !originalRequested && options.capabilities.conversion ? options.preferences.quality || 'original' : 'original';
-      if (quality === 'original' && !originalRequested && options.capabilities.conversion &&
-        !/\.(mp4|m4v|webm|mov|ts|m2ts)$/i.test(item.name)) quality = '1080';
+      quality = options.capabilities.conversion && originalFiles.indexOf(item.key) < 0
+        ? options.preferences.quality || 'original' : 'original';
       qualityButton.textContent = quality === 'original' ? 'Качество · оригинал' : 'Качество · ' + quality + 'p';
       audioButton.textContent = 'Звук';
       subButton.textContent = 'Субтитры';
@@ -292,8 +289,7 @@
         ui.toast('Для смены разрешения установите FFmpeg на компьютере.');
       }
       ui.choices('Качество видео', entries, function (value) {
-        originalRequested = value === 'original';
-        rememberOriginal(item.key, originalRequested);
+        rememberOriginal(item.key, value === 'original');
         if (quality === value) return;
         var position = current();
         save(false, true);
@@ -312,10 +308,14 @@
         for (var i = 0; i < native.length; i++) {
           entries.push({ value: i, label: native[i].label || native[i].language || 'Дорожка ' + (i + 1) });
         }
-      } else if (!originalRequested && information && options.capabilities.conversion) {
+      } else if (quality !== 'original' && information && options.capabilities.conversion) {
         entries = (information.audio || []).map(function (track) { return { value: track.id, label: track.label }; });
       }
-      if (!entries.length) { ui.toast('Переключаемых аудиодорожек нет.'); return; }
+      if (!entries.length) {
+        ui.toast(quality === 'original' && options.capabilities.conversion && information && (information.audio || []).length > 1
+          ? 'Для переключения этих аудиодорожек выберите качество с преобразованием.' : 'Переключаемых аудиодорожек нет.');
+        return;
+      }
       ui.choices('Аудиодорожка', entries, function (value) {
         audioButton.textContent = 'Звук · выбран';
         if (native && native.length > 1) {
@@ -324,10 +324,6 @@
           var position = current();
           save(false, true);
           audioId = value;
-          if (quality === 'original') {
-            quality = '1080';
-            qualityButton.textContent = 'Качество · 1080p';
-          }
           start(position);
         }
         expose();
@@ -412,22 +408,15 @@
     video.addEventListener('error', function () {
       if (destroyed || !video.error || video.error.code === 1) return;
       window.clearTimeout(loadTimer);
-      var position = current();
-      if (quality === 'original' && !originalRequested && options.capabilities.conversion && video.error.code >= 3) {
-        quality = '1080';
-        qualityButton.textContent = 'Качество · 1080p';
-        start(position);
+      switching = false;
+      if (video.error.code === 2) {
+        status.textContent = 'Источник не отвечает. Проверьте соединение или выберите другой файл.';
+      } else if (quality === 'original') {
+        status.textContent = 'Видео не воспроизводится в оригинале. Выберите другое качество или файл.';
       } else {
-        switching = false;
-        if (video.error.code === 2) {
-          status.textContent = 'Источник не отвечает. Проверьте соединение или выберите другой файл.';
-        } else if (quality === 'original' && originalRequested) {
-          status.textContent = 'Видео не воспроизводится в оригинале. Выберите другое качество или файл.';
-        } else {
-          status.textContent = 'Видео не воспроизводится. Выберите другой файл или качество.';
-        }
-        expose();
+        status.textContent = 'Видео не воспроизводится. Выберите другой файл или качество.';
       }
+      expose();
     });
     root.addEventListener('mousemove', wakePointer);
     root.addEventListener('click', function (event) {
