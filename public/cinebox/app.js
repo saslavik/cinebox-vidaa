@@ -868,11 +868,23 @@
     if (settings.admin) {
       connectionForm(context, connections);
     } else {
-      add(connections, el('p', '', 'Для изменения подключений откройте на компьютере http://localhost:' + (window.location.port || '80') + '/ → «Настройки».'),
-        action('Обновить данные', function () {
+      var setupUrl = 'http://127.0.0.1:' + (window.location.port || '80') + '/?view=settings';
+      add(connections, el('p', '', 'Чтобы ввести ключ TMDB, откройте этот адрес в браузере компьютера, на котором запущен Cinebox.'),
+        add(el('p', ''), el('code', '', setupUrl)),
+        action('Проверить состояние', function (event, control) {
+          control.textContent = 'Проверяем…';
+          control.disabled = true;
           context.load('/api/settings', null, function (error, received) {
-            if (error) ui.toast(error);
-            else { state.settings = received; rerender(); }
+            if (error) {
+              control.disabled = false;
+              control.textContent = 'Проверить состояние';
+              ui.toast(error);
+              return;
+            }
+            control.disabled = false;
+            state.settings = received;
+            rerender();
+            ui.toast(received.tmdb ? 'Ключ TMDB сохранён.' : 'Ключ TMDB ещё не введён.');
           });
         }, 'refresh-config'));
     }

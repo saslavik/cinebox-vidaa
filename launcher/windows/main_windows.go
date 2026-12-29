@@ -73,6 +73,7 @@ type appWindow struct {
 	cancelSetup                                       context.CancelFunc
 	status                                            atomic.Value
 	last                                              snapshot
+	openedSetup, setupFailed                          bool
 }
 
 var app appWindow
@@ -129,7 +130,18 @@ func (a *appWindow) refresh() {
 	for index, text := range status.rows {
 		setWindowText.Call(a.rows[index], uintptr(wide(text)))
 	}
-	setWindowText.Call(a.message, uintptr(wide(status.message)))
+	message := status.message
+	if status.setupURL != "" {
+		if !a.openedSetup {
+			a.openedSetup = true
+			a.setupFailed = windows.ShellExecute(windows.Handle(a.window), windows.StringToUTF16Ptr("open"),
+				windows.StringToUTF16Ptr(status.setupURL), nil, nil, 1) != nil
+		}
+		if a.setupFailed {
+			message = "Введите ключ TMDB на этом компьютере: " + status.setupURL
+		}
+	}
+	setWindowText.Call(a.message, uintptr(wide(message)))
 	if status.urls != a.last.urls {
 		setWindowText.Call(a.addresses, uintptr(wide(status.urls)))
 		if status.urls == "" {

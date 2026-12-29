@@ -2,10 +2,35 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 )
+
+func TestTmdbSetupURL(t *testing.T) {
+	for _, test := range []struct{ admin, tmdb, prompt bool }{
+		{true, false, true},
+		{true, true, false},
+		{false, false, false},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if request.URL.Path != "/api/settings" {
+				http.NotFound(writer, request)
+				return
+			}
+			fmt.Fprintf(writer, `{"admin":%t,"tmdb":%t,"torr":true,"indexer":"jackett"}`, test.admin, test.tmdb)
+		}))
+		defer server.Close()
+		want := ""
+		if test.prompt {
+			want = server.URL + "/?view=settings"
+		}
+		if result := tmdbSetupURL(localClient(), server.URL); result != want {
+			t.Fatalf("setup URL = %q, want %q", result, want)
+		}
+	}
+}
 
 func TestServiceIdentification(t *testing.T) {
 	client := localClient()

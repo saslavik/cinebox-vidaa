@@ -356,6 +356,7 @@ func (s *service) stop() bool {
 
 type launcher struct {
 	root, data        string
+	setupURL          string
 	standalone        bool
 	connectionPending bool
 	client            *http.Client
@@ -368,10 +369,10 @@ type launcherAction struct {
 }
 
 type snapshot struct {
-	rows          [3]string
-	message, urls string
-	start, stop   bool
-	closed        bool
+	rows                    [3]string
+	message, urls, setupURL string
+	start, stop             bool
+	closed                  bool
 }
 
 func newLauncher() *launcher {
@@ -469,6 +470,9 @@ func (l *launcher) inspect() snapshot {
 	for index, s := range l.services {
 		message, ready := s.check(l)
 		result.rows[index] = message
+		if s.kind == cinebox && ready {
+			result.setupURL = l.setupURL
+		}
 		result.stop = result.stop || s.owned()
 		allReady = allReady && ready
 	}
@@ -502,8 +506,10 @@ func (l *launcher) run(actions <-chan launcherAction, publish func(snapshot)) {
 		case action := <-actions:
 			busy := current
 			busy.start, busy.stop, busy.urls = false, false, ""
+			busy.setupURL = ""
 			switch action.code {
 			case actionStart:
+				l.setupURL = ""
 				busy.message, busy.stop = "Подготавливаем Cinebox…", true
 				publish(busy)
 				if l.root != "" {
@@ -522,6 +528,9 @@ func (l *launcher) run(actions <-chan launcherAction, publish func(snapshot)) {
 							busy.message = "Подключаем Jackett и TorrServer…"
 							publish(busy)
 							l.connectionPending = !l.connectLocalServices(action.ctx)
+							if action.ctx.Err() == nil {
+								l.setupURL = tmdbSetupURL(l.client, l.services[0].base())
+							}
 						}
 					} else if action.ctx.Err() == nil {
 						l.services[0].problem = "Не удалось подготовить папку Cinebox"
@@ -529,6 +538,7 @@ func (l *launcher) run(actions <-chan launcherAction, publish func(snapshot)) {
 					}
 				}
 			case actionStop, actionClose:
+				l.setupURL = ""
 				l.connectionPending = false
 				busy.message = "Останавливаем запущенные сервисы…"
 				publish(busy)

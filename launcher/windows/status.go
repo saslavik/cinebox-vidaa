@@ -26,6 +26,33 @@ const (
 
 type login struct{ user, password string }
 
+type cineboxSettings struct {
+	Admin, TMDB, Torr *bool
+	Indexer           string
+}
+
+func readCineboxSettings(client *http.Client, base string) (cineboxSettings, bool) {
+	var settings cineboxSettings
+	response, err := client.Get(base + "/api/settings")
+	if err != nil {
+		return settings, false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return settings, false
+	}
+	err = json.NewDecoder(io.LimitReader(response.Body, 16*1024)).Decode(&settings)
+	return settings, err == nil && settings.Admin != nil && settings.TMDB != nil && settings.Torr != nil && settings.Indexer != ""
+}
+
+func tmdbSetupURL(client *http.Client, base string) string {
+	settings, ok := readCineboxSettings(client, base)
+	if ok && *settings.Admin && !*settings.TMDB {
+		return base + "/?view=settings"
+	}
+	return ""
+}
+
 func localTorrLogin(dataDirectory string) login {
 	var settings struct {
 		TorrURL      string
@@ -59,7 +86,8 @@ func probe(client *http.Client, kind serviceKind, base string, credentials login
 	var path string
 	switch kind {
 	case cinebox:
-		path = "/api/settings"
+		_, ready := readCineboxSettings(client, base)
+		return ready, false
 	case jackett:
 		path = "/UI/Dashboard"
 		// Jackett verifies cookies before it shows the dashboard or its login form.
@@ -93,12 +121,6 @@ func probe(client *http.Client, kind serviceKind, base string, credentials login
 		return false, false
 	}
 	switch kind {
-	case cinebox:
-		var settings struct {
-			Admin, TMDB, Torr *bool
-			Indexer           string
-		}
-		return json.Unmarshal(body, &settings) == nil && settings.Admin != nil && settings.TMDB != nil && settings.Torr != nil && settings.Indexer != "", false
 	case jackett:
 		return bytes.Contains(bytes.ToLower(body), []byte("jackett")), false
 	case torr:
