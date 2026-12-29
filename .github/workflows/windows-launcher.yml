@@ -1,0 +1,54 @@
+name: Windows launcher
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows-launcher.yml
+      - launcher/windows/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: launcher/windows/go.mod
+          cache-dependency-path: launcher/windows/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Test Windows service detection and process ownership
+        working-directory: launcher/windows
+        run: go test -timeout 45s ./...
+      - name: Build Windows x64 executable
+        working-directory: launcher/windows
+        env:
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -trimpath -ldflags '-H windowsgui -s -w' -o "$env:RUNNER_TEMP/Cinebox.exe" .
+      - name: Open and close the launcher window
+        shell: pwsh
+        run: |
+          $process = Start-Process "$env:RUNNER_TEMP/Cinebox.exe" -PassThru
+          try {
+            $null = $process.WaitForInputIdle(10000)
+            $process.Refresh()
+            if ($process.MainWindowTitle -ne 'Cinebox для Hisense') { throw 'Cinebox window did not open' }
+            if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000)) { throw 'Cinebox window did not close' }
+          } finally {
+            if (!$process.HasExited) { $process.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinebox-Windows-x64
+          path: ${{ runner.temp }}/Cinebox.exe

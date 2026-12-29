@@ -19,3 +19,6 @@ The unmodified macOS installer (installTorrServerMac.sh) comes from
 YouROK/TorrServer and is distributed under its upstream GPL version 3 license.
 Source: https://github.com/YouROK/TorrServer/blob/master/installTorrServerMac.sh
 License: https://github.com/YouROK/TorrServer/blob/master/LICENSE
+
+The Windows launcher uses Go and golang.org/x/sys. The Windows archive
+contains their license and patent notices in its licenses directory.
