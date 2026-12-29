@@ -56,7 +56,8 @@ async function staticFile(request, response, file) {
 }
 
 async function createServer(options = {}) {
-  const settings = await createSettings(options.settingsFile || path.join(__dirname, '.cinebox', 'settings.json'));
+  const dataDir = process.env.CINEBOX_DATA_DIR || path.join(__dirname, '.cinebox');
+  const settings = await createSettings(options.settingsFile || path.join(dataDir, 'settings.json'));
   const sources = createSources(settings);
   const media = await createMedia(options.mediaRoot || process.env.CINEBOX_MEDIA_DIR || path.join(__dirname, 'media'), sources);
   const catalog = createCatalog(settings, options.tmdbBase);

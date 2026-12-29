@@ -2,6 +2,10 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -93,8 +97,8 @@ func (s *service) base() string { return fmt.Sprintf("http://127.0.0.1:%d", s.po
 func (s *service) check(l *launcher) (string, bool) {
 	s.reap()
 	var credentials login
-	if s.kind == torr && l.root != "" {
-		credentials = localTorrLogin(l.root)
+	if s.kind == torr && l.data != "" {
+		credentials = localTorrLogin(l.data)
 	}
 	ready, authRequired := probe(l.client, s.kind, s.base(), credentials)
 	if ready {
@@ -207,25 +211,59 @@ func stopJackettService(handle windows.Handle) error {
 	return errors.New("истекло время ожидания остановки Jackett")
 }
 
-func (s *service) start(l *launcher) {
+func usableNode(ctx context.Context, candidates ...string) string {
+	for _, candidate := range candidates {
+		if !regularFile(candidate) {
+			continue
+		}
+		probeContext, cancel := context.WithTimeout(ctx, 4*time.Second)
+		cmd := exec.CommandContext(probeContext, candidate, "--version")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+		output, err := cmd.Output()
+		cancel()
+		major, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(string(output)), "v"), ".")
+		version, _ := strconv.Atoi(major)
+		if err == nil && version >= 22 {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func (s *service) setupRuntime(ctx context.Context, l *launcher, pkg downloadPackage, update func(string)) string {
+	program, err := provision(ctx, downloadClient(), l.data, pkg, update)
+	if err != nil {
+		if ctx.Err() != nil {
+			s.problem = "Подготовка отменена"
+		} else {
+			s.problem = "Сбой установки " + pkg.name + " · см. журнал"
+			l.logSetupError(pkg.name, err)
+		}
+		return ""
+	}
+	return program
+}
+
+func (s *service) start(ctx context.Context, l *launcher, update func(string)) {
 	s.reap()
 	s.problem = ""
-	if s.owned() || portOpen(s.port) {
+	if ctx.Err() != nil || s.owned() || portOpen(s.port) {
 		return
 	}
 	var program, directory string
 	var args, env []string
-	data := filepath.Join(l.root, ".cinebox")
 	switch s.kind {
 	case cinebox:
-		program = findProgram(findOnPath("node.exe"), installedPath(os.Getenv("ProgramFiles"), `nodejs\node.exe`),
+		program = usableNode(ctx, findOnPath("node.exe"), installedPath(os.Getenv("ProgramFiles"), `nodejs\node.exe`),
 			installedPath(os.Getenv("ProgramW6432"), `nodejs\node.exe`))
 		if program == "" {
-			s.problem = "Установите Node.js 22 или новее"
-			return
+			program = s.setupRuntime(ctx, l, nodePackage, update)
 		}
 		directory, args = l.root, []string{"server.js"}
-		env = append(os.Environ(), "HOST=0.0.0.0", "PORT="+strconv.Itoa(s.port))
+		env = append(os.Environ(), "HOST=0.0.0.0", "PORT="+strconv.Itoa(s.port), "CINEBOX_DATA_DIR="+l.data)
+		if l.standalone && os.Getenv("CINEBOX_MEDIA_DIR") == "" {
+			env = append(env, "CINEBOX_MEDIA_DIR="+filepath.Join(filepath.Dir(l.data), "media"))
+		}
 	case jackett:
 		handle, installed, err := startJackettService()
 		if err != nil {
@@ -243,26 +281,32 @@ func (s *service) start(l *launcher) {
 			}
 			return
 		}
-		program = findProgram(filepath.Join(l.root, "tools", "Jackett", "JackettConsole.exe"),
+		program = findProgram(filepath.Join(filepath.Dir(l.data), "tools", "Jackett", "JackettConsole.exe"),
 			installedPath(os.Getenv("ProgramData"), `Jackett\JackettConsole.exe`), findOnPath("JackettConsole.exe"))
 		if program == "" {
-			s.problem = "Установите Jackett или распакуйте его в tools\\Jackett"
-			return
+			program = s.setupRuntime(ctx, l, jackettPackage, update)
+			jackettData := filepath.Join(l.data, "jackett")
+			if program != "" {
+				if err := os.MkdirAll(jackettData, 0700); err != nil {
+					s.problem = "Не удалось создать папку данных Jackett"
+					return
+				}
+			}
+			args = []string{"--ListenPrivate", "--Port", strconv.Itoa(s.port), "--NoUpdates", "--DataFolder", jackettData}
 		}
 		directory = filepath.Dir(program)
 	case torr:
 		for _, name := range []string{"TorrServer-windows-amd64.exe", "TorrServer.exe", "TorrServer-gst-windows-amd64.exe"} {
-			program = findProgram(filepath.Join(l.root, "tools", name), findOnPath(name))
+			program = findProgram(filepath.Join(filepath.Dir(l.data), "tools", name), findOnPath(name))
 			if program != "" {
 				break
 			}
 		}
 		if program == "" {
-			s.problem = "Положите TorrServer-windows-amd64.exe в папку tools"
-			return
+			program = s.setupRuntime(ctx, l, torrPackage, update)
 		}
 		directory = filepath.Dir(program)
-		torrData := filepath.Join(data, "torrserver")
+		torrData := filepath.Join(l.data, "torrserver")
 		if err := os.MkdirAll(torrData, 0700); err != nil {
 			s.problem = "Не удалось создать папку данных TorrServer"
 			return
@@ -272,7 +316,11 @@ func (s *service) start(l *launcher) {
 			args = append(args, "--httpauth")
 		}
 	}
-	child, err := launch(program, args, directory, env, filepath.Join(data, strings.ToLower(string(s.kind))+"-windows.log"))
+	if program == "" || ctx.Err() != nil {
+		return
+	}
+	update("Запускаем " + string(s.kind) + "…")
+	child, err := launch(program, args, directory, env, filepath.Join(l.data, strings.ToLower(string(s.kind))+"-windows.log"))
 	if err != nil {
 		s.problem = "Не удалось запустить · проверьте права и файл программы"
 		return
@@ -305,9 +353,15 @@ func (s *service) stop() bool {
 }
 
 type launcher struct {
-	root     string
-	client   *http.Client
-	services []*service
+	root, data string
+	standalone bool
+	client     *http.Client
+	services   []*service
+}
+
+type launcherAction struct {
+	code int
+	ctx  context.Context
 }
 
 type snapshot struct {
@@ -318,24 +372,55 @@ type snapshot struct {
 }
 
 func newLauncher() *launcher {
-	root := ""
+	l := &launcher{client: localClient()}
 	if file, err := os.Executable(); err == nil {
 		candidate := filepath.Dir(file)
-		if findProgram(filepath.Join(candidate, "server.js")) != "" {
-			root = candidate
+		if regularFile(filepath.Join(candidate, "server.js")) && regularFile(filepath.Join(candidate, "public", "cinebox", "index.html")) {
+			l.root = candidate
+			l.data = filepath.Join(candidate, ".cinebox")
+		}
+	}
+	if l.root == "" && len(webBundle) != 0 {
+		if cache, err := os.UserCacheDir(); err == nil {
+			base := filepath.Join(cache, "CineboxVIDAA")
+			checksum := sha256.Sum256(webBundle)
+			l.root = filepath.Join(base, fmt.Sprintf("app-%x", checksum[:8]))
+			l.data = filepath.Join(base, ".cinebox")
+			l.standalone = true
 		}
 	}
 	port, err := strconv.Atoi(os.Getenv("PORT"))
 	if err != nil || port < 1 || port > 65535 {
 		port = 8080
 	}
-	return &launcher{root, localClient(), []*service{{kind: cinebox, port: port}, {kind: jackett, port: 9117}, {kind: torr, port: 8090}}}
+	l.services = []*service{{kind: cinebox, port: port}, {kind: jackett, port: 9117}, {kind: torr, port: 8090}}
+	return l
+}
+
+func (l *launcher) logSetupError(name string, err error) {
+	if file, openErr := os.OpenFile(filepath.Join(l.data, "setup-windows.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600); openErr == nil {
+		defer file.Close()
+		fmt.Fprintf(file, "%s %s: %v\n", time.Now().Format(time.RFC3339), name, err)
+	}
+}
+
+func (l *launcher) prepareApp(ctx context.Context) error {
+	if err := os.MkdirAll(l.data, 0700); err != nil || !l.standalone {
+		return err
+	}
+	return installDirectory(ctx, l.root, "server.js", func(stage string) error {
+		reader, err := zip.NewReader(bytes.NewReader(webBundle), int64(len(webBundle)))
+		if err != nil {
+			return err
+		}
+		return unpackZIP(ctx, reader.File, stage, func(string) bool { return true })
+	})
 }
 
 func (l *launcher) inspect() snapshot {
 	var result snapshot
 	if l.root == "" {
-		result.message = "Распакуйте архив Cinebox и откройте EXE рядом с server.js."
+		result.message = "Не найдены файлы Cinebox или папка пользователя."
 		return result
 	}
 	result.start = true
@@ -362,7 +447,7 @@ func (l *launcher) inspect() snapshot {
 	return result
 }
 
-func (l *launcher) run(actions <-chan int, publish func(snapshot)) {
+func (l *launcher) run(actions <-chan launcherAction, publish func(snapshot)) {
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	current := l.inspect()
@@ -373,17 +458,25 @@ func (l *launcher) run(actions <-chan int, publish func(snapshot)) {
 		case action := <-actions:
 			busy := current
 			busy.start, busy.stop, busy.urls = false, false, ""
-			switch action {
+			switch action.code {
 			case actionStart:
-				busy.message = "Запускаем сервисы…"
+				busy.message, busy.stop = "Подготавливаем Cinebox…", true
 				publish(busy)
 				if l.root != "" {
-					if err := os.MkdirAll(filepath.Join(l.root, ".cinebox"), 0700); err == nil {
-						for _, s := range l.services {
-							s.start(l)
+					if err := l.prepareApp(action.ctx); err == nil {
+						for index, s := range l.services {
+							if action.ctx.Err() != nil {
+								break
+							}
+							s.start(action.ctx, l, func(message string) {
+								busy.rows[index] = message
+								publish(busy)
+							})
+							busy.rows[index], _ = s.check(l)
 						}
-					} else {
-						l.services[0].problem = "Нет доступа к папке .cinebox"
+					} else if action.ctx.Err() == nil {
+						l.services[0].problem = "Не удалось подготовить папку Cinebox"
+						l.logSetupError("Cinebox", err)
 					}
 				}
 			case actionStop, actionClose:
@@ -393,7 +486,7 @@ func (l *launcher) run(actions <-chan int, publish func(snapshot)) {
 				for index := len(l.services) - 1; index >= 0; index-- {
 					stopped = l.services[index].stop() && stopped
 				}
-				if action == actionClose && stopped {
+				if action.code == actionClose && stopped {
 					publish(snapshot{closed: true})
 					return
 				}

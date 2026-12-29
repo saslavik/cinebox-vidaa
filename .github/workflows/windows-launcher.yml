@@ -7,6 +7,9 @@ on:
     paths:
       - .github/workflows/windows-launcher.yml
       - launcher/windows/**
+      - lib/**
+      - public/**
+      - server.js
 
 permissions:
   contents: read
@@ -14,7 +17,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 13
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,18 +35,68 @@ jobs:
         run: go test -timeout 45s ./...
       - name: Build Windows x64 executable
         working-directory: launcher/windows
-        env:
-          GOARCH: amd64
-          CGO_ENABLED: '0'
-        run: go build -trimpath -ldflags '-H windowsgui -s -w' -o "$env:RUNNER_TEMP/Cinebox.exe" .
-      - name: Open and close the launcher window
+        run: go run ./cmd/build -out "$env:RUNNER_TEMP/cinebox-release"
+      - name: First launch with no preinstalled services
         shell: pwsh
         run: |
-          $process = Start-Process "$env:RUNNER_TEMP/Cinebox.exe" -PassThru
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class CineboxWindow {
+              [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
+              [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+              [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, StringBuilder text);
+              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+          }
+          '@
+          function Read-Control([IntPtr]$window, [int]$id) {
+            $text = [Text.StringBuilder]::new(512)
+            $null = [CineboxWindow]::SendMessage([CineboxWindow]::GetDlgItem($window, $id), 0x000D, [IntPtr]512, $text)
+            return $text.ToString()
+          }
+          $scratch = "$env:RUNNER_TEMP\cinebox-first-start"
+          $start = [Diagnostics.ProcessStartInfo]::new("$env:RUNNER_TEMP\cinebox-release\Cinebox.exe")
+          $start.UseShellExecute = $false
+          $start.Environment['LOCALAPPDATA'] = $scratch
+          $start.Environment['ProgramFiles'] = $scratch
+          $start.Environment['ProgramW6432'] = $scratch
+          $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          $process = [Diagnostics.Process]::Start($start)
           try {
             $null = $process.WaitForInputIdle(10000)
             $process.Refresh()
             if ($process.MainWindowTitle -ne 'Cinebox для Hisense') { throw 'Cinebox window did not open' }
+            $window = $process.MainWindowHandle
+            $startButton = [CineboxWindow]::GetDlgItem($window, 101)
+            $deadline = [DateTime]::UtcNow.AddSeconds(12)
+            while (![CineboxWindow]::IsWindowEnabled($startButton) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            if (![CineboxWindow]::IsWindowEnabled($startButton)) { throw 'Start button never became available' }
+            $null = [CineboxWindow]::PostMessage($window, 0x0111, [IntPtr]101, $startButton)
+            $deadline = [DateTime]::UtcNow.AddMinutes(6)
+            $address = ''
+            while ([DateTime]::UtcNow -lt $deadline) {
+              if ($process.HasExited) { throw 'Cinebox window closed during setup' }
+              $address = Read-Control $window 104
+              if ($address -match 'http://[0-9.]+:8080/') { break }
+              if ((110..112 | ForEach-Object { Read-Control $window $_ }) -match 'Сбой|Не удалось|Завершился') { break }
+              Start-Sleep -Seconds 2
+            }
+            if ($address -notmatch 'http://[0-9.]+:8080/') {
+              110..112 | ForEach-Object { Write-Host (Read-Control $window $_) }
+              throw 'First Start did not install and start all three services'
+            }
+            $runtime = "$scratch\CineboxVIDAA\.cinebox\runtime"
+            foreach ($name in @('node.exe', 'JackettConsole.exe', 'TorrServer-windows-amd64.exe')) {
+              if (!(Get-ChildItem $runtime -Recurse -Filter $name -File)) { throw "$name was not installed" }
+            }
+            $null = [CineboxWindow]::PostMessage($window, 0x0111, [IntPtr]102, [CineboxWindow]::GetDlgItem($window, 102))
+            $deadline = [DateTime]::UtcNow.AddSeconds(20)
+            do {
+              Start-Sleep -Milliseconds 250
+              $running = Get-NetTCPConnection -State Listen -LocalPort 8080, 9117, 8090 -ErrorAction SilentlyContinue
+            } while ($running -and [DateTime]::UtcNow -lt $deadline)
+            if ($running) { throw 'Stop left a service running' }
             if (!$process.CloseMainWindow() -or !$process.WaitForExit(10000)) { throw 'Cinebox window did not close' }
           } finally {
             if (!$process.HasExited) { $process.Kill() }
@@ -51,4 +104,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Cinebox-Windows-x64
-          path: ${{ runner.temp }}/Cinebox.exe
+          path: ${{ runner.temp }}/cinebox-release/

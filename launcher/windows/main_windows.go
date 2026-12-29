@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"sync/atomic"
@@ -11,9 +12,10 @@ import (
 )
 
 const (
-	actionStart = 101
-	actionStop  = 102
-	actionClose = 103
+	actionStart  = 101
+	actionStop   = 102
+	actionClose  = 103
+	addressField = 104
 )
 
 var (
@@ -67,7 +69,8 @@ type appWindow struct {
 	rows                                              [3]uintptr
 	font, heading                                     uintptr
 	dpi                                               int
-	actions                                           chan int
+	actions                                           chan launcherAction
+	cancelSetup                                       context.CancelFunc
 	status                                            atomic.Value
 	last                                              snapshot
 }
@@ -97,12 +100,12 @@ func (a *appWindow) createControls() {
 	for index, name := range []string{"Cinebox", "Jackett", "TorrServer"} {
 		y := 132 + index*31
 		a.control("STATIC", name, 24, y, 110, 26, staticText, 0, a.font)
-		a.rows[index] = a.control("STATIC", "Проверка…", 138, y, 446, 26, staticText, 0, a.font)
+		a.rows[index] = a.control("STATIC", "Проверка…", 138, y, 446, 26, staticText, uintptr(110+index), a.font)
 	}
 	a.message = a.control("STATIC", "", 24, 238, 558, 36, staticText, 0, a.font)
 	const multilineReadOnly = 0x0004 | 0x0040 | 0x0800
 	a.addresses = a.control("EDIT", "", 24, 276, 558, 73,
-		tabStop|0x00800000|0x00200000|multilineReadOnly, 0, a.font)
+		tabStop|0x00800000|0x00200000|multilineReadOnly, addressField, a.font)
 	showWindow.Call(a.addresses, 0)
 }
 
@@ -164,11 +167,24 @@ func windowProc(window uintptr, message uint32, wparam, lparam uintptr) uintptr 
 }
 
 func (a *appWindow) request(action int) {
+	var command = launcherAction{code: action}
+	var cancel context.CancelFunc
+	if a.cancelSetup != nil {
+		a.cancelSetup()
+		a.cancelSetup = nil
+	}
+	if action == actionStart {
+		command.ctx, cancel = context.WithCancel(context.Background())
+	}
 	select {
-	case a.actions <- action:
+	case a.actions <- command:
+		a.cancelSetup = cancel
 		enableWindow.Call(a.start, 0)
 		enableWindow.Call(a.stop, 0)
 	default:
+		if cancel != nil {
+			cancel()
+		}
 	}
 }
 
@@ -203,7 +219,7 @@ func (a *appWindow) run() error {
 	if window == 0 {
 		return err
 	}
-	a.window, a.actions = window, make(chan int, 1)
+	a.window, a.actions = window, make(chan launcherAction, 2)
 	a.font, a.heading = a.makeFont(11, 400), a.makeFont(20, 600)
 	defer deleteObject.Call(a.font)
 	defer deleteObject.Call(a.heading)

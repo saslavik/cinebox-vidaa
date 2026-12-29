@@ -26,13 +26,13 @@ const (
 
 type login struct{ user, password string }
 
-func localTorrLogin(root string) login {
+func localTorrLogin(dataDirectory string) login {
 	var settings struct {
 		TorrURL      string
 		TorrUser     string
 		TorrPassword string
 	}
-	data, err := os.ReadFile(filepath.Join(root, ".cinebox", "settings.json"))
+	data, err := os.ReadFile(filepath.Join(dataDirectory, "settings.json"))
 	if err == nil && json.Unmarshal(data, &settings) == nil {
 		switch strings.TrimSuffix(strings.ToLower(settings.TorrURL), "/") {
 		case "http://127.0.0.1:8090", "http://localhost:8090", "http://[::1]:8090":

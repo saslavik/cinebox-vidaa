@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,10 +31,10 @@ func TestStartAndStopOnlyOwnedProcess(t *testing.T) {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	l := &launcher{root: root, client: localClient()}
+	l := &launcher{root: root, data: filepath.Join(root, ".cinebox"), client: localClient()}
 	owned := &service{kind: cinebox, port: port}
 	defer owned.stop()
-	owned.start(l)
+	owned.start(context.Background(), l, func(string) {})
 	if !owned.owned() {
 		t.Fatal(owned.problem)
 	}
@@ -53,7 +54,7 @@ func TestStartAndStopOnlyOwnedProcess(t *testing.T) {
 	}))
 	defer external.Close()
 	existing := &service{kind: cinebox, port: external.Listener.Addr().(*net.TCPAddr).Port}
-	existing.start(l)
+	existing.start(context.Background(), l, func(string) {})
 	if existing.owned() || !existing.stop() || !portOpen(existing.port) {
 		t.Fatal("launcher must leave an existing process alone")
 	}
