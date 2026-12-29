@@ -8,6 +8,7 @@ const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
 const { AppError, json, objectBody, pipeRemote, endpoint, integer, text } = require('./lib/http');
 const { createSettings } = require('./lib/settings');
+const { createLocalConnections } = require('./lib/local-connections');
 const { createCatalog, picks } = require('./lib/catalog');
 const { createSources } = require('./lib/sources');
 const { createMedia } = require('./lib/media');
@@ -57,7 +58,9 @@ async function staticFile(request, response, file) {
 
 async function createServer(options = {}) {
   const dataDir = process.env.CINEBOX_DATA_DIR || path.join(__dirname, '.cinebox');
-  const settings = await createSettings(options.settingsFile || path.join(dataDir, 'settings.json'));
+  const settingsFile = options.settingsFile || path.join(dataDir, 'settings.json');
+  const settings = await createSettings(settingsFile);
+  const connectLocal = createLocalConnections(settings, path.dirname(settingsFile), options.localServices);
   const sources = createSources(settings);
   const media = await createMedia(options.mediaRoot || process.env.CINEBOX_MEDIA_DIR || path.join(__dirname, 'media'), sources);
   const catalog = createCatalog(settings, options.tmdbBase);
@@ -128,9 +131,10 @@ async function createServer(options = {}) {
           const body = await objectBody(request);
           return json(response, 200, await sources.open(body, cancellation.signal));
         }
-        if (pathname === '/api/settings' || pathname === '/api/test') {
+        if (pathname === '/api/settings' || pathname === '/api/test' || pathname === '/api/autoconnect') {
           if (!admin) throw new AppError(403, 'Настройка подключений доступна на компьютере по http://localhost.');
           const body = await objectBody(request);
+          if (pathname === '/api/autoconnect') return json(response, 200, await connectLocal());
           if (pathname === '/api/settings') {
             await settings.update(body);
             return json(response, 200, settings.public(true, media.capabilities));

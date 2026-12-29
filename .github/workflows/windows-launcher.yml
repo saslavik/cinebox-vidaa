@@ -90,6 +90,16 @@ jobs:
             foreach ($name in @('node.exe', 'JackettConsole.exe', 'TorrServer-windows-amd64.exe')) {
               if (!(Get-ChildItem $runtime -Recurse -Filter $name -File)) { throw "$name was not installed" }
             }
+            $settings = Invoke-RestMethod 'http://127.0.0.1:8080/api/settings'
+            if ($settings.indexer -ne 'jackett' -or $settings.indexerUrl -ne 'http://127.0.0.1:9117' -or !$settings.indexerKeySet) {
+              throw 'First Start did not connect Jackett'
+            }
+            if (!$settings.torr -or $settings.torrUrl -ne 'http://127.0.0.1:8090') { throw 'First Start did not connect TorrServer' }
+            $directory = "$scratch\CineboxVIDAA\.cinebox"
+            $local = Get-Content "$directory\settings.json" -Raw | ConvertFrom-Json
+            $jackett = Get-Content "$directory\jackett\ServerConfig.json" -Raw | ConvertFrom-Json
+            if (!$jackett.APIKey -or $local.indexerKey -cne $jackett.APIKey) { throw 'Cinebox did not save the local Jackett key' }
+            if ($settings.PSObject.Properties.Name -contains 'indexerKey') { throw 'The settings API exposed the Jackett key' }
             $null = [CineboxWindow]::PostMessage($window, 0x0111, [IntPtr]102, [CineboxWindow]::GetDlgItem($window, 102))
             $deadline = [DateTime]::UtcNow.AddSeconds(20)
             do {

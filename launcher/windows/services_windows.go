@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -353,10 +355,11 @@ func (s *service) stop() bool {
 }
 
 type launcher struct {
-	root, data string
-	standalone bool
-	client     *http.Client
-	services   []*service
+	root, data        string
+	standalone        bool
+	connectionPending bool
+	client            *http.Client
+	services          []*service
 }
 
 type launcherAction struct {
@@ -417,6 +420,44 @@ func (l *launcher) prepareApp(ctx context.Context) error {
 	})
 }
 
+func (l *launcher) connectLocalServices(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	defer cancel()
+	client := *l.client
+	client.Timeout = 3 * time.Second
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	base := l.services[0].base()
+	interval := time.NewTicker(500 * time.Millisecond)
+	defer interval.Stop()
+	for ctx.Err() == nil {
+		if ready, _ := probe(l.client, cinebox, base, login{}); ready {
+			request, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/autoconnect", strings.NewReader("{}"))
+			if err != nil {
+				return false
+			}
+			request.Header.Set("Content-Type", "application/json")
+			response, err := client.Do(request)
+			if err == nil {
+				var pending struct{ Jackett, Torr *bool }
+				readErr := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&pending)
+				response.Body.Close()
+				if response.StatusCode != http.StatusOK {
+					return false
+				}
+				if readErr == nil && pending.Jackett != nil && pending.Torr != nil && !*pending.Jackett && !*pending.Torr {
+					return true
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-interval.C:
+		}
+	}
+	return false
+}
+
 func (l *launcher) inspect() snapshot {
 	var result snapshot
 	if l.root == "" {
@@ -440,6 +481,9 @@ func (l *launcher) inspect() snapshot {
 			}
 		}
 		result.message = "Откройте этот адрес в браузере телевизора."
+		if l.connectionPending {
+			result.message = "Адрес для ТВ готов. Проверьте подключения в настройках Cinebox."
+		}
 		if result.urls == "" {
 			result.message = "Сервисы готовы. Подключите компьютер к домашней сети."
 		}
@@ -474,12 +518,18 @@ func (l *launcher) run(actions <-chan launcherAction, publish func(snapshot)) {
 							})
 							busy.rows[index], _ = s.check(l)
 						}
+						if action.ctx.Err() == nil && l.services[0].problem == "" {
+							busy.message = "Подключаем Jackett и TorrServer…"
+							publish(busy)
+							l.connectionPending = !l.connectLocalServices(action.ctx)
+						}
 					} else if action.ctx.Err() == nil {
 						l.services[0].problem = "Не удалось подготовить папку Cinebox"
 						l.logSetupError("Cinebox", err)
 					}
 				}
 			case actionStop, actionClose:
+				l.connectionPending = false
 				busy.message = "Останавливаем запущенные сервисы…"
 				publish(busy)
 				stopped := true

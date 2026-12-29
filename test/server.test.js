@@ -34,6 +34,7 @@ async function setup(t) {
   await fs.writeFile(path.join(mediaRoot, 'Сериал.S01E01.ru.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nПривет!\n');
   const calls = [];
   let jackettConfigured = true;
+  let requiredJackettKey;
   const upstream = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://fixture');
     const route = url.pathname;
@@ -53,6 +54,7 @@ async function setup(t) {
       });
     }
     if (route === '/api/v2.0/indexers/all/results/torznab/api') {
+      if (requiredJackettKey && url.searchParams.get('apikey') !== requiredJackettKey) return response.writeHead(401).end();
       if (url.searchParams.get('t') !== 'indexers' || url.searchParams.get('configured') !== 'true') {
         return response.writeHead(400).end();
       }
@@ -93,7 +95,8 @@ async function setup(t) {
     response.writeHead(404).end();
   });
   const service = await listen(upstream);
-  const server = await createServer({ mediaRoot, settingsFile, tmdbBase: service + '/3' });
+  const server = await createServer({ mediaRoot, settingsFile, tmdbBase: service + '/3',
+    localServices: { jackettUrl: service, torrUrl: service } });
   const base = await listen(server);
   t.after(async () => {
     await Promise.all([server, upstream].map((entry) => new Promise((resolve) => {
@@ -106,13 +109,53 @@ async function setup(t) {
   const post = (route, body, headers = {}) => get(route, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body)
   });
-  return { base, get, post, service, calls, mediaRoot, disableJackettIndexers() { jackettConfigured = false; } };
+  return { base, get, post, service, calls, mediaRoot, settingsFile,
+    disableJackettIndexers() { jackettConfigured = false; },
+    async provisionJackett(key, expected = key) {
+      const folder = path.join(directory, 'jackett');
+      await fs.mkdir(folder, { recursive: true });
+      await fs.writeFile(path.join(folder, 'ServerConfig.json'), JSON.stringify({ APIKey: key }));
+      requiredJackettKey = expected;
+    }
+  };
 }
 
 test('recognizes episode conventions without treating a movie year as an episode', () => {
   assert.deepEqual(episode('Show/S01E03.mp4'), { season: 1, episode: 3 });
   assert.deepEqual(episode('Show/Season 2/08.mp4'), { season: 2, episode: 8 });
   assert.deepEqual(episode('Movie 2024.mp4'), { season: 0, episode: 0 });
+});
+
+test('connects a fresh local Jackett and TorrServer without exporting the key', async (t) => {
+  const { get, post, service, settingsFile, calls, provisionJackett, disableJackettIndexers } = await setup(t);
+  const key = 'a'.repeat(32);
+  await provisionJackett('b'.repeat(32), key);
+  disableJackettIndexers();
+  assert.equal((await post('/api/autoconnect', {}, { Origin: 'http://untrusted.example' })).status, 403);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await (await post('/api/autoconnect', {})).json(), { jackett: true, torr: false });
+  assert.equal((await (await get('/api/settings')).json()).indexer, 'none');
+  await provisionJackett(key);
+  assert.deepEqual(await (await post('/api/autoconnect', {})).json(), { jackett: false, torr: false });
+  const stored = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
+  assert.equal(stored.indexerKey, key);
+  assert.equal(stored.indexerUrl, service);
+  assert.equal(stored.torrUrl, service);
+  assert.doesNotMatch(await (await get('/api/settings')).text(), new RegExp(key));
+  assert.equal((await post('/api/test', { service: 'torr' })).status, 200);
+  assert.equal((await post('/api/test', { service: 'indexer' })).status, 422);
+});
+
+test('keeps manually configured Prowlarr and TorrServer on autoconnect', async (t) => {
+  const { post, calls, settingsFile, provisionJackett } = await setup(t);
+  const custom = { indexer: 'prowlarr', indexerUrl: 'http://localhost:9696', indexerKey: 'fixture-prowlarr',
+    torrUrl: 'http://192.168.1.25:8090', torrUser: 'tester', torrPassword: 'fixture-password' };
+  await provisionJackett('a'.repeat(32));
+  assert.equal((await post('/api/settings', custom)).status, 200);
+  assert.deepEqual(await (await post('/api/autoconnect', {})).json(), { jackett: false, torr: false });
+  const stored = JSON.parse(await fs.readFile(settingsFile, 'utf8'));
+  for (const [name, value] of Object.entries(custom)) assert.equal(stored[name], value);
+  assert.equal(calls.length, 0);
 });
 
 test('Cinebox HTTP: settings, catalog, indexers, TorrServer and LAN video', async (t) => {
