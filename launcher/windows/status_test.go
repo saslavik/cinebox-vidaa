@@ -39,3 +39,31 @@ func TestServiceIdentification(t *testing.T) {
 		})
 	}
 }
+
+func TestJackettCookieRedirects(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var destination string
+		switch request.URL.Path {
+		case "/UI/Dashboard":
+			if _, err := request.Cookie("verified"); err == nil {
+				writer.Write([]byte("<title>Jackett</title>"))
+				return
+			}
+			destination = "/UI/Login"
+		case "/UI/Login":
+			if _, err := request.Cookie("verified"); err == nil {
+				destination = "/UI/Dashboard"
+			} else {
+				destination = "/UI/TestCookie"
+			}
+		case "/UI/TestCookie":
+			http.SetCookie(writer, &http.Cookie{Name: "verified", Value: "true", Path: "/UI/"})
+			destination = "/UI/Login"
+		}
+		http.Redirect(writer, request, destination, http.StatusFound)
+	}))
+	defer server.Close()
+	if ready, _ := probe(localClient(), jackett, server.URL, login{}); !ready {
+		t.Fatal("launcher did not recognize the dashboard after the cookie check")
+	}
+}

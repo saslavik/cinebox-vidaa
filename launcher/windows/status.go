@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"path/filepath"
 	"sort"
@@ -46,7 +47,7 @@ func localClient() *http.Client {
 		Transport: &http.Transport{DisableKeepAlives: true},
 		Timeout:   900 * time.Millisecond,
 		CheckRedirect: func(request *http.Request, previous []*http.Request) error {
-			if len(previous) >= 4 || request.URL.Host != previous[0].URL.Host || request.URL.Scheme != "http" {
+			if len(previous) >= 8 || request.URL.Host != previous[0].URL.Host || request.URL.Scheme != "http" {
 				return http.ErrUseLastResponse
 			}
 			return nil
@@ -61,6 +62,11 @@ func probe(client *http.Client, kind serviceKind, base string, credentials login
 		path = "/api/settings"
 	case jackett:
 		path = "/UI/Dashboard"
+		// Jackett verifies cookies before it shows the dashboard or its login form.
+		// Keep these cookies separate from requests to the other local services.
+		jackettClient := *client
+		jackettClient.Jar, _ = cookiejar.New(nil)
+		client = &jackettClient
 	case torr:
 		path = "/echo"
 	}
