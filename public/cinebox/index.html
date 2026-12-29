@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cinebox</title>
+  <link rel="icon" href="/app/icon.png">
+  <link rel="stylesheet" href="/cinebox/app.css">
+</head>
+<body>
+  <header class="header" id="header">
+    <button class="brand" id="brand" type="button" aria-label="Cinebox, главная">
+      <span class="brand-mark" aria-hidden="true"></span><span>CINEBOX</span>
+    </button>
+    <nav id="nav" class="nav" aria-label="Каталог"></nav>
+    <div id="tools" class="tools"></div>
+  </header>
+  <main id="view" tabindex="-1">
+    <div class="hero home-fallback"><div class="hero-inner"><h1>Cinebox</h1><p>Загрузка…</p></div></div>
+  </main>
+  <div id="overlays"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><p class="section">Для Cinebox требуется JavaScript.</p></noscript>
+  <script src="/cinebox/ui.js"></script>
+  <script src="/cinebox/routes.js"></script>
+  <script src="/cinebox/player.js"></script>
+  <script src="/cinebox/app.js"></script>
+</body>
+</html>

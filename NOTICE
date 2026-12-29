@@ -1,0 +1,21 @@
+Cinebox Web for VIDAA
+Independent web adaptation of Cinebox by dexsper (Sergei Ivanov).
+Upstream source: https://github.com/dexsper/cinebox/tree/f8b72a7
+Reviewed upstream modules: cinebox-tmdb, cinebox-indexer, cinebox-torrserver
+and Cinebox catalog/playback flows. The JavaScript implementation and
+visual design are new. This distribution is licensed under GPL-3.0-only;
+the corresponding source and build/run instructions are in this repository.
+See LICENSE. No upstream logos, native binaries, or bundled indexer
+presets are used.
+
+TMDB marks and catalog imagery are supplied under their respective terms.
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+TMDB logo (public/cinebox/tmdb.svg), by Travis Bell, unchanged:
+https://commons.wikimedia.org/wiki/File:Tmdb.new.logo.svg
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The unmodified macOS installer (installTorrServerMac.sh) comes from
+YouROK/TorrServer and is distributed under its upstream GPL version 3 license.
+Source: https://github.com/YouROK/TorrServer/blob/master/installTorrServerMac.sh
+License: https://github.com/YouROK/TorrServer/blob/master/LICENSE

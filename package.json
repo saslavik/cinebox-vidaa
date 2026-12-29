@@ -1,0 +1,14 @@
+{
+  "name": "cinebox-vidaa",
+  "version": "2.0.0",
+  "description": "Cinebox web client for Hisense VIDAA",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "mac:start": "node scripts/mac-services.js start",
+    "mac:stop": "node scripts/mac-services.js stop",
+    "test": "node --test"
+  }
+}

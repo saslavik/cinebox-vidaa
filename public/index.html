@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Установщик VIDAA</title>
+  <link rel="icon" href="/app/icon.png">
+  <link rel="stylesheet" href="/tv.css">
+</head>
+<body>
+  <main>
+    <header class="app-header">
+      <img src="/app/icon.png" alt="" width="64" height="64">
+      <div>
+        <h1>Установщик VIDAA</h1>
+        <p>Hisense H55B7300 · Cinebox TV Test</p>
+      </div>
+    </header>
+
+    <div class="actions" aria-label="Действия">
+      <button type="button" id="diagnose">Диагностика</button>
+      <button type="button" id="check" aria-disabled="true">Статус</button>
+      <button type="button" id="install" aria-disabled="true">Установить</button>
+      <button type="button" id="uninstall" aria-disabled="true">Удалить</button>
+      <a class="button" id="preview" href="/app/?preview=1">Открыть тест</a>
+    </div>
+
+    <div class="result" aria-live="polite">
+      <div id="operation">Запуск диагностики…</div>
+      <div id="status">Статус приложения пока неизвестен.</div>
+    </div>
+
+    <h2 id="log-title">Журнал</h2>
+    <pre id="log" class="log" tabindex="0" aria-labelledby="log-title">Загрузка скрипта установщика…</pre>
+    <p class="hint">← → действия · OK выбрать · ↓ журнал · ↑ ↓ прокрутка · Назад к действиям</p>
+    <noscript><p>Для диагностики и установки требуется JavaScript.</p></noscript>
+  </main>
+  <script src="/remote.js"></script>
+  <script src="/installer.js"></script>
+</body>
+</html>

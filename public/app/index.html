@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cinebox TV Test</title>
+  <link rel="icon" href="/app/icon.png">
+  <link rel="stylesheet" href="/tv.css">
+</head>
+<body>
+  <main class="demo">
+    <header class="app-header">
+      <img src="/app/icon.png" alt="" width="64" height="64">
+      <div>
+        <h1>Cinebox TV Test</h1>
+        <p>Проверка управления пультом</p>
+      </div>
+    </header>
+    <div id="sample" class="sample mint" role="status">Цвет: мятный</div>
+    <div class="choices" aria-label="Выбор цвета">
+      <div class="actions">
+        <button type="button" id="mint" data-color="мятный" aria-pressed="true">Мятный</button>
+        <button type="button" id="blue" data-color="синий" aria-pressed="false">Синий</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="gold" data-color="золотой" aria-pressed="false">Золотой</button>
+        <button type="button" id="rose" data-color="розовый" aria-pressed="false">Розовый</button>
+      </div>
+    </div>
+    <p class="hint" id="demo-hint">↑ ↓ ← → перемещение · OK показать цвет · Назад выход</p>
+  </main>
+  <script src="/remote.js"></script>
+  <script src="/app/demo.js"></script>
+</body>
+</html>
